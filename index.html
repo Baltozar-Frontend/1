@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Andrey PUBG | Shotgun Edition</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/examples/js/loaders/GLTFLoader.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; touch-action: none; font-family: sans-serif; }
+        #ui { position: fixed; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+        #crosshair { position: absolute; top: 50%; left: 50%; width: 12px; height: 12px; border: 2px solid rgba(255,255,255,0.5); transform: translate(-50%, -50%); border-radius: 50%; }
+        .ag-hud { position: absolute; top: 40px; right: 20px; color: #FFD700; font-size: 18px; font-weight: 800; background: rgba(0,0,0,0.5); padding: 5px 12px; border-radius: 4px; }
+        #touch-move { position: absolute; bottom: 30px; left: 30px; width: 100px; height: 100px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); border-radius: 50%; pointer-events: auto; }
+        #stick { position: absolute; top: 30px; left: 30px; width: 40px; height: 40px; background: #fff; opacity: 0.3; border-radius: 50%; }
+        #fire-zone { position: absolute; bottom: 40px; right: 30px; width: 90px; height: 90px; background: rgba(255,0,0,0.4); border: 2px solid white; border-radius: 50%; pointer-events: auto; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: bold; }
+        #loading-screen { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #000; color: white; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 100; }
+    </style>
+</head>
+<body>
+
+<div id="loading-screen">
+    <h2>ЗАГРУЗКА ДРОБОВИКА...</h2>
+    <p>Убедись, что hol.glb в папке с игрой</p>
+</div>
+
+<div id="ui">
+    <div id="crosshair"></div>
+    <div class="ag-hud"><span id="ag-val">0</span> AG</div>
+    <div id="touch-move"><div id="stick"></div></div>
+    <div id="fire-zone">ОГОНЬ</div>
+</div>
+
+<script>
+    let scene, camera, renderer, shotgun;
+    let yaw = 0, pitch = 0;
+    let moveX = 0, moveZ = 0;
+    let enemies = [];
+    let sensitivity = 0.003;
+
+    function init() {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87ceeb);
+        scene.fog = new THREE.Fog(0x87ceeb, 1, 100);
+
+        camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.rotation.order = 'YXZ'; 
+
+        const light = new THREE.AmbientLight(0xffffff, 1);
+        scene.add(light);
+        const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+        sun.position.set(5, 10, 5);
+        scene.add(sun);
+
+        const grid = new THREE.GridHelper(200, 40, 0x000000, 0x444444);
+        scene.add(grid);
+        
+        // --- ЗАГРУЗКА ТВОЕЙ МОДЕЛИ hol.glb ---
+        const loader = new THREE.GLTFLoader();
+        loader.load('hol.glb', function(gltf) {
+            shotgun = gltf.scene;
+            // Настройка позиции дробовика в руках
+            shotgun.position.set(0.4, -0.4, -0.6); 
+            shotgun.rotation.y = Math.PI; // Разворачиваем, если смотрит не туда
+            shotgun.scale.set(0.5, 0.5, 0.5); // Масштабируем
+            
+            camera.add(shotgun);
+            scene.add(camera);
+            document.getElementById('loading-screen').style.display = 'none';
+        }, undefined, function(error) {
+            console.error('Ошибка загрузки hol.glb:', error);
+            alert('Файл hol.glb не найден в папке!');
+            document.getElementById('loading-screen').innerHTML = 'Ошибка: hol.glb не найден';
+        });
+
+        renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        spawnEnemy();
+        handleControls();
+        animate();
+    }
+
+    function handleControls() {
+        const moveArea = document.getElementById('touch-move');
+        const stick = document.getElementById('stick');
+        let moveTouchId = null, lookTouchId = null;
+        let lastLookX = 0, lastLookY = 0;
+
+        window.addEventListener('touchstart', e => {
+            for(let t of e.changedTouches) {
+                if(t.clientX < window.innerWidth / 2) moveTouchId = t.identifier;
+                else { 
+                    lookTouchId = t.identifier; 
+                    lastLookX = t.clientX; lastLookY = t.clientY; 
+                }
+            }
+        });
+
+        window.addEventListener('touchmove', e => {
+            for(let t of e.changedTouches) {
+                if(t.identifier === moveTouchId) {
+                    let rect = moveArea.getBoundingClientRect();
+                    let dx = t.clientX - (rect.left + 50);
+                    let dy = t.clientY - (rect.top + 50);
+                    let d = Math.min(40, Math.sqrt(dx*dx + dy*dy));
+                    let a = Math.atan2(dy, dx);
+                    moveX = Math.cos(a) * (d/40);
+                    moveZ = Math.sin(a) * (d/40);
+                    stick.style.transform = `translate(${Math.cos(a)*d}px, ${Math.sin(a)*d}px)`;
+                } 
+                if(t.identifier === lookTouchId) {
+                    yaw -= (t.clientX - lastLookX) * sensitivity;
+                    pitch -= (t.clientY - lastLookY) * sensitivity;
+                    pitch = Math.max(-1.4, Math.min(1.4, pitch));
+                    lastLookX = t.clientX; lastLookY = t.clientY;
+                }
+            }
+        });
+
+        window.addEventListener('touchend', e => {
+            for(let t of e.changedTouches) {
+                if(t.identifier === moveTouchId) {
+                    moveX = 0; moveZ = 0;
+                    stick.style.transform = 'translate(0,0)';
+                    moveTouchId = null;
+                }
+                if(t.identifier === lookTouchId) lookTouchId = null;
+            }
+        });
+
+        document.getElementById('fire-zone').onclick = () => {
+            if(navigator.vibrate) navigator.vibrate([100]);
+            // Эффект отдачи
+            if(shotgun) {
+                shotgun.position.z += 0.2;
+                setTimeout(() => shotgun.position.z -= 0.2, 100);
+            }
+            
+            const r = new THREE.Raycaster();
+            r.setFromCamera(new THREE.Vector2(0,0), camera);
+            const hits = r.intersectObjects(enemies);
+            if(hits.length > 0) {
+                scene.remove(hits[0].object);
+                let gold = parseInt(localStorage.getItem('ag_gold') || 0) + 10;
+                localStorage.setItem('ag_gold', gold);
+                document.getElementById('ag-val').innerText = gold;
+                setTimeout(spawnEnemy, 1500);
+            }
+        };
+    }
+
+    function spawnEnemy() {
+        const e = new THREE.Mesh(new THREE.BoxGeometry(1.5, 3, 1.5), new THREE.MeshStandardMaterial({color: 0xff4444}));
+        e.position.set(Math.random()*40-20, 1.5, Math.random()*40-20);
+        scene.add(e);
+        enemies = [e];
+    }
+
+    let time = 0;
+    function animate() {
+        requestAnimationFrame(animate);
+        time += 0.1;
+        
+        camera.rotation.y = yaw;
+        camera.rotation.x = pitch;
+        camera.translateX(moveX * 0.12);
+        camera.translateZ(moveZ * 0.12);
+        camera.position.y = 1.7;
+
+        // Покачивание оружия при ходьбе
+        if(shotgun && (moveX !== 0 || moveZ !== 0)) {
+            shotgun.position.y = -0.4 + Math.sin(time * 2) * 0.02;
+            shotgun.position.x = 0.4 + Math.cos(time) * 0.01;
+        }
+
+        renderer.render(scene, camera);
+    }
+
+    init();
+</script>
+</body>
+</html>
